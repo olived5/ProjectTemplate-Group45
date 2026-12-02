@@ -117,6 +117,7 @@ void MCoreSimProject::setup1(MCoreSimProjectXml projectXmlCfg)
     newCpuCore->SetClkSkew(cpuClkSkew);
     newCpuCore->SetLogFileGenEnable(m_logFileGenEnable);
     newCpuCore->SetOutOfOrderStages(projectXmlCfg.GetOutOfOrderStages());
+    newCpuCore->SetROBParams(projectXmlCfg.GetROBSize(), projectXmlCfg.GetLSQSize(), projectXmlCfg.GetIPC());
     m_cpuCoreGens.push_back(newCpuCore);
 
     bm_paths.push_back(bmTraceFile.str());

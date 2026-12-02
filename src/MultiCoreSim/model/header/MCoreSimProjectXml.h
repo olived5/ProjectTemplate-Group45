@@ -30,6 +30,9 @@ private:
     int  m_cach2Cache;
     string m_cohProtocol;
     int m_outOfOrderStages;
+    int m_robSize;
+    int m_lsqSize;
+    int m_ipc;
 
     list<CacheXml> m_privateCaches;
     CacheXml m_sharedCache;
@@ -192,6 +195,10 @@ public:
       return m_outOfOrderStages;
     }  
 
+    int GetROBSize () { return m_robSize; }
+    int GetLSQSize () { return m_lsqSize; }
+    int GetIPC     () { return m_ipc;     }
+
     // load input configurations
     void LoadFromXml (TiXmlHandle root) {
        m_numberOfRuns       = 1;
@@ -202,6 +209,10 @@ public:
        m_cpuFIFOSize        = 6;
        m_busFIFOSize        = 6;
        m_cach2Cache         = true;
+       m_outOfOrderStages   = 1;
+       m_robSize            = 64;
+       m_lsqSize            = 8;
+       m_ipc                = 4;
        m_privateCaches      = list<CacheXml> ();
        m_sharedCache        = CacheXml ();
        m_L1BusCnfg          = L1BusCnfgXml ();
@@ -230,6 +241,9 @@ public:
           rootPtr->QueryStringAttribute("CohProtocol", &m_cohProtocol); 
           std::cout << "DEBUG COH Protocol Name in XML header: "<< m_cohProtocol << std::endl;
           rootPtr->QueryIntAttribute("OutOfOrderStages", &m_outOfOrderStages);
+          rootPtr->QueryIntAttribute("ROBSize", &m_robSize);
+          rootPtr->QueryIntAttribute("LSQSize", &m_lsqSize);
+          rootPtr->QueryIntAttribute("IPC", &m_ipc);
           
           // get interconnect configuration parameters
           TiXmlHandle interConnectRoot = root.FirstChildElement("InterConnect");
