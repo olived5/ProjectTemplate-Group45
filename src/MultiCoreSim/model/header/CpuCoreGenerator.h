@@ -14,6 +14,8 @@
 #include "IdGenerator.h"
 #include "MemTemplate.h"
 #include "Logger.h"
+#include "ROB.h"
+#include "LSQ.h"
 #include <string>
 #include <iostream>
 #include <fstream>
@@ -74,8 +76,28 @@ namespace ns3 {
     // enable flag for LogFile
     bool m_logFileGenEnable;
 
-    int m_number_of_OoO_requests;
-    int m_sent_requests = 0;
+    int m_number_of_OoO_requests;   // legacy (NPendReq), no longer used for throttling
+    int m_sent_requests = 0;        // legacy
+
+    // ---- new OoO front end (ROB + LSQ) ----
+    ROB* m_rob;
+    LSQ* m_lsq;
+    int  m_robSize;
+    int  m_lsqSize;
+    int  m_ipc;
+    bool     m_lineActive;          // a trace line is being allocated
+    uint64_t m_computeRemaining;    // compute insts of this line still to allocate
+
+    // statistics
+    uint64_t m_retiredInsts;
+    uint64_t m_robFullStalls;
+    uint64_t m_lsqFullStalls;
+    uint64_t m_forwardedLoads;
+    uint64_t m_numLoads;
+    uint64_t m_numStores;
+    uint64_t m_lastProgressRetired = 0;
+
+    bool ReadNextTraceLine();
 
     // Called by static method to process step
     // to insert new request or remove response
@@ -122,6 +144,9 @@ namespace ns3 {
     void SetLogFileGenEnable (bool logFileGenEnable);
 
     void SetOutOfOrderStages(int stages);
+
+    // ROB size, LSQ size, max retire per cycle
+    void SetROBParams(int robSize, int lsqSize, int ipc);
 
     // get simulation done flag
     bool GetCpuSimDoneFlag();

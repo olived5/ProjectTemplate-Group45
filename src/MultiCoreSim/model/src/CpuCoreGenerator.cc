@@ -38,10 +38,27 @@ namespace ns3 {
         m_cpuReqCnt      = 0;
         m_cpuRespCnt     = 0;
         m_number_of_OoO_requests = 1;
+        m_rob = nullptr;
+        m_lsq = nullptr;
+        m_robSize = 64;
+        m_lsqSize = 32;
+        m_ipc     = 4;
+        m_lineActive = false;
+        m_computeRemaining = 0;
+        m_retiredInsts = m_robFullStalls = m_lsqFullStalls = 0;
+        m_forwardedLoads = m_numLoads = m_numStores = 0;
     }
 
     // We don't do any dynamic allocations
     CpuCoreGenerator::~CpuCoreGenerator() {
+        delete m_rob;
+        delete m_lsq;
+    }
+
+    void CpuCoreGenerator::SetROBParams(int robSize, int lsqSize, int ipc) {
+        m_robSize = robSize;
+        m_lsqSize = lsqSize;
+        m_ipc     = ipc;
     }
 
     // set Benchmark file name
@@ -100,114 +117,146 @@ namespace ns3 {
     // The init function starts the generator calling once very m_dt NanoSeconds.
     void CpuCoreGenerator::init() {
         m_bmTrace.open(m_bmFileName.c_str());
+        delete m_rob; delete m_lsq;
+        m_rob = new ROB(m_robSize, m_ipc);
+        m_lsq = new LSQ(m_lsqSize, m_cpuFIFO, m_coreId);
+        m_lsq->setMaxInFlight(m_number_of_OoO_requests);   // XML attribute OutOfOrderStages (default 1)
         Simulator::Schedule(NanoSeconds(m_clkSkew), &CpuCoreGenerator::Step, Ptr<CpuCoreGenerator > (this));
     }
 
-    // This function does most of the functionality.
-    void CpuCoreGenerator::ProcessTxBuf() {
+    // Reads the next trace line: "<#compute> <addr> <R|W>".
+    // Returns false at end of trace.
+    bool CpuCoreGenerator::ReadNextTraceLine() {
         std::string fline;
-        uint64_t newArrivalCycle;
+        while (getline(m_bmTrace, fline)) {
+            std::istringstream iss(fline);
+            uint64_t nComp;
+            std::string addrStr, typeStr;
+            if (!(iss >> nComp >> addrStr >> typeStr)) continue;   // blank/bad line
 
+            // addresses are decimal in the new traces; accept hex if it has 0x or a-f
+            int base = 10;
+            if (addrStr.find_first_of("xXabcdefABCDEF") != std::string::npos) base = 16;
+
+            m_cpuMemReq = CpuFIFO::ReqMsg();
+            m_cpuMemReq.addr      = (uint64_t) strtoull(addrStr.c_str(), NULL, base);
+            m_cpuMemReq.type      = (typeStr[0] == 'R' || typeStr[0] == 'r') ? CpuFIFO::READ : CpuFIFO::WRITE;
+            m_cpuMemReq.msgId     = IdGenerator::nextReqId();
+            m_cpuMemReq.reqCoreId = m_coreId;
+            m_cpuMemReq.ready     = 0;
+            m_computeRemaining    = nComp;
+            m_lineActive          = true;
+            return true;
+        }
+        m_bmTrace.close();
+        return false;
+    }
+
+    // Allocation stage: trace -> ROB (compute) / ROB + LSQ (load/store)
+    void CpuCoreGenerator::ProcessTxBuf() {
         Logger::getLogger()->setClkCount(this->m_coreId, this->m_cpuCycle);
-        
-        if ((m_cpuFIFO->m_txFIFO.IsFull() == false) &&    // insert CPU request into buffer when
-            //(m_cpuCycle >= m_cpuMemReq.cycle      ) &&    // fifo isn't full and cpucycle larger 
-            (m_cpuReqDone == false                ) //&&     // than or equal cpu issued cycle
-           // (m_prevReqFinish == true )
-           )      
-        {   
-           if(m_sent_requests < m_number_of_OoO_requests)
-           {
-            if (m_newSampleRdy == true) { // wait until reading from file
-                newArrivalCycle  = m_prevReqFinishCycle + m_cpuMemReq.cycle - m_prevReqArriveCycle;
 
-                if (m_cpuCycle >= newArrivalCycle) {
-                  // reset all flag when new request inserted in the FIFO
-                  m_newSampleRdy   = false;
-                  m_prevReqFinish  = false;
+        if (m_cpuReqDone) return;
 
-                  m_cpuMemReq.fifoInserionCycle = m_cpuCycle;
-
-                  m_cpuFIFO->m_txFIFO.InsertElement(m_cpuMemReq);
-                  Logger::getLogger()->addRequest(this->m_coreId, m_cpuMemReq);
-                  m_sent_requests++;
-                  if (m_logFileGenEnable) {
-                    std::cout << "Cpu " << m_coreId << " MemReq: ReqId = " << m_cpuMemReq.msgId << ", CpuRefCycle = " 
-                              << m_cpuMemReq.cycle << ", CpuClkTic ==================================================== " <<  m_cpuCycle << std::endl;
-                    std::cout << "\t\tMemAddr = " << m_cpuMemReq.addr << ", ReqType (0:Read, 1:Write) = " << m_cpuMemReq.type << ", CpuTxFIFO Size = " << m_cpuFIFO->m_txFIFO.GetQueueSize() << std::endl << std::endl;
-                  }
-                }
-            }
-           }
-
-          if (m_newSampleRdy == false) {
-            if (getline(m_bmTrace,fline)) {
-             m_newSampleRdy    = true;
-             size_t pos        = fline.find(" ");
-             std::string s     = fline.substr(0, pos); 
-             std::string dummy = fline.substr(pos+1, 1); 
-             std::string type  = fline.substr(pos+3, 1);
-             std::string cyc   = fline.substr(pos+5);
-
-             // convert hex string address to decimal 
-             m_cpuMemReq.addr = (uint64_t) strtol(s.c_str(), NULL, 16);
-
-             // convert cycle from string to decimal, same value as the file
-             m_cpuMemReq.cycle= (uint64_t) strtol(cyc.c_str(), NULL, 10);
-
-             m_cpuMemReq.type = (type == "R") ? CpuFIFO::REQTYPE::READ : CpuFIFO::REQTYPE::WRITE;
-             //m_cpuMemReq.type = CpuFIFO::REQTYPE::WRITE;
-             Ptr<UniformRandomVariable> uRnd1;
-             uRnd1 = CreateObject<UniformRandomVariable> ();
-             uRnd1-> SetAttribute ("Min", DoubleValue (0));
-             uRnd1-> SetAttribute ("Max", DoubleValue (100));
-             //m_cpuMemReq.type = (uRnd1->GetValue() <= 50) ? CpuFIFO::REQTYPE::READ : CpuFIFO::REQTYPE::WRITE;
-
-             // Generate unique Id for every cpu request (needed to avoid any 
-             // collisions with other cores and to make debugging easier).
-             m_cpuMemReq.msgId     = IdGenerator::nextReqId();
-             m_cpuMemReq.reqCoreId = m_coreId;
-             m_cpuReqCnt++;
-            }
-          } 
+        if (!m_lineActive) {
+            if (!ReadNextTraceLine()) { m_cpuReqDone = true; return; }
         }
 
-        if (m_bmTrace.eof()) {
-          m_bmTrace.close();
-          m_cpuReqDone = true;
-        }           
+        bool robStall = false, lsqStall = false;
+
+        // 1) compute instructions: as many as the ROB has room for, continue next cycle
+        while (m_computeRemaining > 0) {
+            if (!m_rob->canAccept()) { robStall = true; break; }
+            CpuFIFO::ReqMsg c = CpuFIFO::ReqMsg();
+            c.type      = CpuFIFO::COMPUTE;
+            c.addr      = 0;
+            c.msgId     = IdGenerator::nextReqId();
+            c.reqCoreId = m_coreId;
+            m_rob->allocate(c);                 // ROB marks COMPUTE as ready
+            m_computeRemaining--;
+        }
+
+        // 2) the memory instruction of this line (only after all its compute insts)
+        if (m_computeRemaining == 0) {
+            bool robOk = m_rob->canAccept();
+            bool lsqOk = m_lsq->canAccept();
+            if (robOk && lsqOk) {
+                CpuFIFO::ReqMsg r = m_cpuMemReq;
+                if (r.type == CpuFIFO::READ) {
+                    m_numLoads++;
+                    if (m_lsq->ldFwd(r.addr)) {            // store-to-load forwarding
+                        m_rob->allocate(r);
+                        m_rob->commit(r.msgId);            // load is ready immediately
+                        m_forwardedLoads++;
+                    } else {
+                        m_rob->allocate(r);
+                        m_lsq->allocate(r);                // ROB commit when data returns
+                        m_cpuReqCnt++;
+                    }
+                } else {                                   // store
+                    m_numStores++;
+                    m_rob->allocate(r);
+                    m_lsq->allocate(r);
+                    m_rob->commit(r.msgId);                // stores commit at allocation
+                    m_cpuReqCnt++;
+                }
+                m_lineActive = false;
+                if (m_logFileGenEnable) {
+                    std::cout << "Cpu " << m_coreId << " allocated ReqId = " << r.msgId
+                              << " Addr = " << r.addr << " Type = " << r.type
+                              << " @cycle " << m_cpuCycle << std::endl;
+                }
+            } else {
+                if (!robOk) robStall = true;
+                if (!lsqOk) lsqStall = true;
+            }
+        }
+        if (robStall) m_robFullStalls++;
+        if (lsqStall) m_lsqFullStalls++;
     } // void CpuCoreGenerator::ProcessTxBuf()
 
-        void CpuCoreGenerator::ProcessRxBuf() {
-        // process received buffer
-        if (!m_cpuFIFO->m_rxFIFO.IsEmpty()) {
-          m_cpuMemResp = m_cpuFIFO->m_rxFIFO.GetFrontElement();
-          m_cpuFIFO->m_rxFIFO.PopElement();
-          Logger::getLogger()->updateRequest(m_cpuMemResp.msgId, Logger::EntryId::CPU_RX_CHECKPOINT);
-          m_sent_requests--;
-          if(m_sent_requests < 0)
-            std::cout << "error" << std::endl;
-          if (m_logFileGenEnable) {
-            std::cout << "Cpu " << m_coreId << " new response is received at cycle " << m_cpuCycle << std::endl;
+    // LSQ <-> cache, ROB retire, end-of-simulation check, scheduling
+    void CpuCoreGenerator::ProcessRxBuf() {
+        m_lsq->step(*m_rob, m_cpuCycle);          // rxFromCache, pushToCache, retire
+        m_retiredInsts += m_rob->step();          // in-order retire, <= IPC
+
+        // progress report (helps to tell a long run from a stuck one)
+        if (m_cpuCycle % 200000 == 0) {
+          std::cout << "Cpu " << m_coreId << " PROGRESS cycle=" << m_cpuCycle
+                    << " retired=" << m_retiredInsts
+                    << " rob=" << m_rob->size() << " lsq=" << m_lsq->size()
+                    << " traceDone=" << m_cpuReqDone << std::endl;
+          if (m_retiredInsts == m_lastProgressRetired) {      // nothing retired since last report
+            std::cout << "PROGRESS  STUCK? txFIFO=" << m_cpuFIFO->m_txFIFO.GetQueueSize()
+                      << " rxFIFO=" << m_cpuFIFO->m_rxFIFO.GetQueueSize();
+            if (!m_rob->empty())
+              std::cout << " ROBhead: msgId=" << m_rob->front().msgId << " type=" << m_rob->front().type
+                        << " addr=" << m_rob->front().addr << " ready=" << m_rob->front().ready;
+            std::cout << std::endl;
+            if (!m_cpuFIFO->m_txFIFO.IsEmpty()) {
+              CpuFIFO::ReqMsg f = m_cpuFIFO->m_txFIFO.GetFrontElement();
+              std::cout << "PROGRESS  txFIFO front: msgId=" << f.msgId << " type=" << f.type << " addr=" << f.addr << std::endl;
+            }
+            m_lsq->dump();
           }
-          m_prevReqFinish      = true;
-          m_prevReqFinishCycle = m_cpuCycle;
-          m_prevReqArriveCycle = m_cpuMemResp.reqcycle;
-          m_cpuRespCnt++;
+          m_lastProgressRetired = m_retiredInsts;
         }
- 
-        // schedule next run or finish simulation if processing end
-        if (m_cpuReqDone == true && m_cpuRespCnt >= m_cpuReqCnt) {
+
+        if (m_cpuReqDone && m_rob->empty() && m_lsq->empty()) {
           m_cpuCoreSimDone = true;
           Logger::getLogger()->traceEnd(this->m_coreId);
           std::cout << "Cpu " << m_coreId << " Simulation End @ processor cycle # " << m_cpuCycle << std::endl;
+          std::cout << "Cpu " << m_coreId << " retired=" << m_retiredInsts
+                    << " IPC=" << (double)m_retiredInsts / (double)m_cpuCycle
+                    << " loads=" << m_numLoads << " stores=" << m_numStores
+                    << " fwdLoads=" << m_forwardedLoads
+                    << " robFullStallCycles=" << m_robFullStalls
+                    << " lsqFullStallCycles=" << m_lsqFullStalls << std::endl;
         }
         else {
-          // Schedule the next run
           Simulator::Schedule(NanoSeconds(m_dt), &CpuCoreGenerator::Step, Ptr<CpuCoreGenerator > (this));
           m_cpuCycle++;
         }
-
     } // CpuCoreGenerator::ProcessRxBuf()
 
     /**
