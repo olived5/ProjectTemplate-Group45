@@ -4,37 +4,26 @@
 #include <deque>
 #include <cstdint>
 #include "MemTemplate.h"
-#include <vector>
 
-namespace ns3 { 
+namespace ns3 {
 
-	class ROB {
+class ROB {
+public:
+    ROB(int maxEntries, int ipc);
+    bool   canAccept() const;
+    bool   allocate(CpuFIFO::ReqMsg ins);  // false if ROB is full
+    void   commit(uint64_t msgId);         // mark ready (can happen out of order)
+    int    retire();                       // in-order, at most IPC per call; returns #retired
+    int    step();                         // called every cycle
+    size_t size()  const { return rob_q.size(); }
+    bool   empty() const { return rob_q.empty(); }
+    const CpuFIFO::ReqMsg& front() const { return rob_q.front(); }
 
-	public:
-		ROB(int ROB_max, int IPC);
-		bool canAccept();
-		void allocate(CpuFIFO::ReqMsg ins);
-		void commit(uint64_t msgId);
-		int retire();
-		int step();
-		
-		
-
-	private:
-		int ROB_MAX;
-		int IPC;
-		std::vector<CpuFIFO::ReqMsg> rob_q;
-	
-	
-
+private:
+    int ROB_MAX;
+    int IPC;
+    std::deque<CpuFIFO::ReqMsg> rob_q;
 };
 
-
-
-
-
-
-
-}
-
+} // namespace ns3
 #endif
