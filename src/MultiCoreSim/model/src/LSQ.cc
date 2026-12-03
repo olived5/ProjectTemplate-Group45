@@ -15,7 +15,7 @@ bool LSQ::allocate(const CpuFIFO::ReqMsg &ins) {
     if (!canAccept()) return false;
     Entry e;
     e.req = ins;
-    e.req.ready = 0;
+    e.req.ready = (ins.type == CpuFIFO::WRITE) || ins.ready;
     e.sent = false;
     e.done = false;
     lsq_q.push_back(e);
@@ -45,7 +45,7 @@ bool LSQ::commit(uint64_t msgId) {
 int LSQ::retire() {
     int freed = 0;
     for (auto it = lsq_q.begin(); it != lsq_q.end();) {
-        if (it->done) { it = lsq_q.erase(it); freed++; }
+        if (it->req.type == CpuFIFO::READ ? it->req.ready : it->done) { it = lsq_q.erase(it); freed++; }
         else ++it;
     }
     return freed;
@@ -57,7 +57,7 @@ void LSQ::pushToCache(uint64_t cpuCycle) {
     for (const auto &e : lsq_q) if (e.sent && !e.done) inFlight++;
     if (inFlight >= m_maxInFlight) return;      // the cache can only handle so many pending requests
     for (auto &e : lsq_q) {
-        if (!e.sent) {
+        if (!e.sent && !(e.req.type == CpuFIFO::READ && e.req.ready)) {
             e.req.cycle = cpuCycle;
             e.req.fifoInserionCycle = cpuCycle;
             m_cpuFIFO->m_txFIFO.InsertElement(e.req);

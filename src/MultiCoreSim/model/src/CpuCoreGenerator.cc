@@ -187,6 +187,8 @@ namespace ns3 {
                     if (m_lsq->ldFwd(r.addr)) {            // store-to-load forwarding
                         m_rob->allocate(r);
                         m_rob->commit(r.msgId);            // load is ready immediately
+                        r.ready = 1;
+                        m_lsq->allocate(r);
                         m_forwardedLoads++;
                     } else {
                         m_rob->allocate(r);

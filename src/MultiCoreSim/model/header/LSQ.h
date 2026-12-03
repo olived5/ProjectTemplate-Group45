@@ -16,8 +16,8 @@ public:
     bool   allocate(const CpuFIFO::ReqMsg &ins);   // false if LSQ is full
     bool   ldFwd(uint64_t addr) const;             // true if a pending store has this address
     bool   commit(uint64_t msgId);                 // cache answered: mark entry done; true if it was a load
-    int    retire();                               // free all done entries; returns #freed
-    void   pushToCache(uint64_t cpuCycle);         // oldest unsent op -> cpuFIFO.txFIFO
+    int    retire();                               // free ready loads and acknowledged stores; returns #freed
+    void   pushToCache(uint64_t cpuCycle);         // oldest unsent cache request -> cpuFIFO.txFIFO
     void   rxFromCache(ROB &rob);                  // cpuFIFO.rxFIFO -> commit loads (and tell the ROB)
     void   step(ROB &rob, uint64_t cpuCycle);      // rxFromCache, pushToCache, retire
 
