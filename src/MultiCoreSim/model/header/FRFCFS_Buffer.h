@@ -49,9 +49,9 @@ namespace ns3
             this->m_max_size = max_size;
         }
 
-        bool pushBack(const TItem &item, FRFCFS_State state = FRFCFS_State::Ready)
+        bool pushBack(const TItem &item, FRFCFS_State state = FRFCFS_State::Ready, bool bypassCapacity = false)
         {
-            if (state != FRFCFS_State::Ready &&
+            if (!bypassCapacity && state != FRFCFS_State::Ready &&
                 this->m_max_size != -1 &&
                 (int)this->m_buffer.size() >= this->m_max_size)
                 return false;

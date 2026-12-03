@@ -163,7 +163,9 @@ namespace ns3
         if (m_lower_interface->peekMessage(&msg))
         {
             msg.source = Message::Source::LOWER_INTERCONNECT;
-            if (buf.pushBack(msg, FRFCFS_State::NonReady)) {
+            // LLC writeback data can unblock a demand already in this queue.
+            bool llcWriteback = m_data_access_arbiter != NULL && msg.data != NULL;
+            if (buf.pushBack(msg, FRFCFS_State::NonReady, llcWriteback)) {
                 m_lower_interface->popFrontMessage();
                 std::cerr << msg.msg_id << "," << msg.addr << "," \
                     << "add2q_l" << "," <<  m_core_id << ","<< m_cache_cycle<<"\n";
